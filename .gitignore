@@ -3,6 +3,11 @@
 /kc
 /dist/
 
+# Archives built on other runners, collected by the release workflow before it
+# hands them to GoReleaser. Ignored so their presence does not read as a dirty
+# working tree, which GoReleaser refuses to release from.
+/prebuilt/
+
 # Test and coverage output
 coverage.out
 *.test
