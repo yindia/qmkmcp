@@ -21,6 +21,11 @@ jobs:
   # machine can produce every artifact. Each platform is built on its own
   # runner; .goreleaser.yaml decides which of its builds apply to the runner it
   # finds itself on.
+  #
+  # darwin is absent here on purpose: the release job runs on macOS and builds
+  # it there, so GoReleaser owns real build artifacts for at least one platform.
+  # It needs those to generate the Homebrew formula, which it cannot do from
+  # files it merely attached to the release.
   build:
     name: build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -29,9 +34,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Xcode carries both SDKs, so this one runner covers amd64 and arm64.
-          - name: darwin
-            os: macos-latest
           - name: linux-amd64
             os: ubuntu-latest
           - name: linux-arm64
@@ -78,10 +80,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Runs on macOS so GoReleaser can build the darwin binaries natively, then
+  # publishes everything: its own darwin archives, the Linux and Windows
+  # archives from the build jobs, one combined checksum file, and the Homebrew
+  # formula.
   publish:
     name: publish release
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       # Required to create the release and upload assets to it.
       contents: write
@@ -89,31 +95,33 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
+          # GoReleaser reads tag history to determine the version and changelog.
           fetch-depth: 0
 
-      - name: Collect artifacts from every build
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # .goreleaser.yaml attaches everything in ./prebuilt to the release and
+      # includes it in checksums.txt.
+      - name: Collect the archives built on other runners
         uses: actions/download-artifact@v4
         with:
           pattern: dist-*
           merge-multiple: true
-          path: dist
+          path: prebuilt
 
-      # One checksum file covering every platform. Each build job saw only its
-      # own artifacts, so this is the first point where a complete list exists.
-      - name: Generate checksums
-        working-directory: dist
-        run: |
-          sha256sum ./* > checksums.txt
-          echo "Release contents:"
-          cat checksums.txt
-
-      - name: Publish GitHub release
+      - name: Release
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --clean
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          gh release create "$TAG" \
-            --title "$TAG" \
-            --generate-notes \
-            --verify-tag \
-            dist/*
+          CGO_ENABLED: '1'
+          # Creates the release in this repository.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pushes the formula to yindia/homebrew-yindia. The default
+          # GITHUB_TOKEN is scoped to this repository only and cannot write to
+          # another one, so the tap needs a PAT with contents:write on it.
+          GH_PAT: ${{ secrets.GH_PAT }}

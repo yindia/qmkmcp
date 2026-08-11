@@ -23,7 +23,7 @@ maintain and nothing to add for a board this project has never seen.
 ## Contents
 
 - [Requirements](#requirements)
-- [Quick start](#quick-start)
+- [Install](#install)
 - [Register with an MCP client](#register-with-an-mcp-client)
 - [Flags](#flags)
 - [Tools](#tools)
@@ -54,7 +54,23 @@ Plug in the USB cable, and on boards with a wireless/wired selector, set it to *
 
 ---
 
-## Quick start
+## Install
+
+**Homebrew** (macOS):
+
+```sh
+brew install --cask yindia/yindia/qmk-mcp
+```
+
+**Script** (macOS, Linux, Windows) — verifies the release checksum before installing:
+
+```sh
+curl -sSfL https://raw.githubusercontent.com/yindia/qmkmcp/master/install.sh | sh -s -- -b /usr/local/bin
+```
+
+Pass a tag as the last argument to pin a version; the default is the latest release.
+
+**From source:**
 
 ```sh
 make install          # build and install to ~/.local/bin/qmk-mcp

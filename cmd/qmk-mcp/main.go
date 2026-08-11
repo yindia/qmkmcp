@@ -60,8 +60,17 @@ func run() error {
 			"switch matrix column count, used for full-layer keymap reads")
 		list = flag.Bool("list", false,
 			"list attached QMK raw-HID keyboards and exit, instead of serving MCP")
+		showVersion = flag.Bool("version", false,
+			"print the version and exit")
 	)
 	flag.Parse()
+
+	// Answered before touching HID so it works anywhere, including a package
+	// manager's smoke test where no keyboard is attached.
+	if *showVersion {
+		fmt.Printf("qmk-mcp %s\n", mcpserver.Version)
+		return nil
+	}
 
 	filter, err := parseVendor(*vendorFlag)
 	if err != nil {

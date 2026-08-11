@@ -82,21 +82,74 @@ archives:
       - README.md
       - LICENSE*
 
-# Each runner produces only its own share of the artifacts, so a per-runner
-# checksum file would be partial and several would collide on one name. The
-# release workflow computes a single checksums.txt across everything instead.
+# The release runs on macOS and builds the darwin binaries itself; the Linux and
+# Windows archives are built on their own runners and handed to it in
+# ./prebuilt. Listing them as extra files puts them in the release and in the
+# checksum file alongside the ones built here.
 checksum:
-  disable: true
+  name_template: checksums.txt
+  extra_files:
+    - glob: ./prebuilt/*
 
 snapshot:
   version_template: '{{ incpatch .Version }}-snapshot'
 
 changelog:
-  # The release job generates notes from the full tag range; per-runner
-  # changelogs would be identical copies of each other.
-  disable: true
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^chore:'
 
 release:
-  # Publishing is handled by the release job once every platform has been
-  # built, so no single build job should create the GitHub release.
-  disable: true
+  extra_files:
+    - glob: ./prebuilt/*
+  footer: |
+    ---
+    Install with Homebrew:
+
+    ```sh
+    brew install --cask yindia/yindia/qmk-mcp
+    ```
+
+    Or download directly:
+
+    ```sh
+    curl -sSfL https://raw.githubusercontent.com/yindia/qmkmcp/master/install.sh | sh -s -- -b /usr/local/bin
+    ```
+
+# The Homebrew package lives in a separate repository, which the workflow's
+# default GITHUB_TOKEN cannot write to — that token is scoped to this repo
+# alone. GH_PAT is a personal access token carrying contents:write on the tap.
+#
+# A cask rather than a formula: GoReleaser drops `brews` in v2.16, and a cask is
+# the right shape for a pre-built binary in any case. Casks are macOS-only,
+# which matches what this pipe can see — only the darwin builds are real build
+# artifacts here, since the Linux and Windows archives arrive as extra files.
+# Linux users are better served by install.sh, which also flags the libudev
+# dependency.
+homebrew_casks:
+  - name: qmk-mcp
+    ids: [default]
+    repository:
+      owner: yindia
+      name: homebrew-yindia
+      token: '{{ .Env.GH_PAT }}'
+    homepage: https://github.com/yindia/qmkmcp
+    description: MCP server for any QMK/VIA keyboard — lighting, key mappings, and macros over raw HID
+    hooks:
+      post:
+        # The release binaries are neither signed nor notarized, so Gatekeeper
+        # quarantines them on download and refuses to run them. Clearing the
+        # attribute is what makes an unsigned cask usable at all.
+        install: |
+          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/qmk-mcp"]
+          end
+    # One line on purpose. GoReleaser renders each line of a multi-line caveat
+    # as its own bare string inside `caveats do ... end`, and a Ruby block
+    # returns only its last expression — so everything above the final line
+    # would silently never reach the user.
+    caveats: "Connect the keyboard by USB cable: QMK's raw-HID/VIA endpoint is not exposed over Bluetooth. Register it with an MCP client, e.g. `claude mcp add qmk -- $(brew --prefix)/bin/qmk-mcp`, and append --allow-write to enable the tools that remap keys."
