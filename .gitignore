@@ -1,0 +1,14 @@
+# Build output
+/qmk-mcp
+/kc
+/dist/
+
+# Test and coverage output
+coverage.out
+*.test
+
+# Editor and OS noise
+.DS_Store
+
+# Claude Code working directory — per-machine, not part of the project
+.claude/

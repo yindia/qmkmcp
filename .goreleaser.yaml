@@ -1,0 +1,102 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# qmk-mcp release build.
+#
+# hidapi is a C library, so every binary here needs CGO_ENABLED=1 — and that
+# rules out building all platforms from one machine. Each target is therefore
+# built on a runner of its own OS, and the `skip` templates below make a single
+# config do that: on any given runner, only the builds matching that runner's
+# GOOS/GOARCH actually run. The release workflow gathers the per-runner
+# artifacts and publishes them together.
+#
+# macOS is the exception that gets two architectures from one runner: Xcode
+# ships both SDKs, so an arm64 runner cross-compiles darwin/amd64 natively.
+
+version: 2
+
+project_name: qmk-mcp
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: darwin
+    main: ./cmd/qmk-mcp
+    binary: qmk-mcp
+    env:
+      - CGO_ENABLED=1
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/yindia/qmkmcp/internal/mcpserver.Version={{ .Version }}
+    skip: '{{ ne .Runtime.Goos "darwin" }}'
+
+  - id: linux-amd64
+    main: ./cmd/qmk-mcp
+    binary: qmk-mcp
+    env:
+      - CGO_ENABLED=1
+    goos: [linux]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/yindia/qmkmcp/internal/mcpserver.Version={{ .Version }}
+    skip: '{{ or (ne .Runtime.Goos "linux") (ne .Runtime.Goarch "amd64") }}'
+
+  - id: linux-arm64
+    main: ./cmd/qmk-mcp
+    binary: qmk-mcp
+    env:
+      - CGO_ENABLED=1
+    goos: [linux]
+    goarch: [arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/yindia/qmkmcp/internal/mcpserver.Version={{ .Version }}
+    skip: '{{ or (ne .Runtime.Goos "linux") (ne .Runtime.Goarch "arm64") }}'
+
+  - id: windows
+    main: ./cmd/qmk-mcp
+    binary: qmk-mcp
+    env:
+      - CGO_ENABLED=1
+    goos: [windows]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/yindia/qmkmcp/internal/mcpserver.Version={{ .Version }}
+    skip: '{{ ne .Runtime.Goos "windows" }}'
+
+archives:
+  - id: default
+    ids: [darwin, linux-amd64, linux-arm64, windows]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - README.md
+      - LICENSE*
+
+# Each runner produces only its own share of the artifacts, so a per-runner
+# checksum file would be partial and several would collide on one name. The
+# release workflow computes a single checksums.txt across everything instead.
+checksum:
+  disable: true
+
+snapshot:
+  version_template: '{{ incpatch .Version }}-snapshot'
+
+changelog:
+  # The release job generates notes from the full tag range; per-runner
+  # changelogs would be identical copies of each other.
+  disable: true
+
+release:
+  # Publishing is handled by the release job once every platform has been
+  # built, so no single build job should create the GitHub release.
+  disable: true

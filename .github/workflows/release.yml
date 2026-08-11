@@ -1,0 +1,119 @@
+name: release
+
+# Publishing is driven by tags: `make release TAG=v1.2.3` pushes one and this
+# workflow does the rest.
+on:
+  push:
+    tags: ['v*']
+  # Lets a release be re-run from the Actions tab if publishing failed after a
+  # successful build.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release (e.g. v1.2.3)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # qmk-mcp links against hidapi, so CGO_ENABLED=1 is mandatory and no single
+  # machine can produce every artifact. Each platform is built on its own
+  # runner; .goreleaser.yaml decides which of its builds apply to the runner it
+  # finds itself on.
+  build:
+    name: build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # One platform failing should not hide whether the others are healthy.
+      fail-fast: false
+      matrix:
+        include:
+          # Xcode carries both SDKs, so this one runner covers amd64 and arm64.
+          - name: darwin
+            os: macos-latest
+          - name: linux-amd64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+          - name: windows
+            os: windows-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          # GoReleaser reads tag history to determine the version.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # hidapi's Linux backend talks to udev; the headers are not on the image.
+      - name: Install libudev
+        if: startsWith(matrix.os, 'ubuntu')
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+
+      - name: Build release artifacts
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          # Publishing waits for every platform to finish, so these jobs only
+          # build and archive.
+          args: release --clean --skip=publish,announce
+        env:
+          CGO_ENABLED: '1'
+          # Not used to publish here, but GoReleaser wants it present to
+          # resolve the repository.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      # Required to create the release and upload assets to it.
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Collect artifacts from every build
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+
+      # One checksum file covering every platform. Each build job saw only its
+      # own artifacts, so this is the first point where a complete list exists.
+      - name: Generate checksums
+        working-directory: dist
+        run: |
+          sha256sum ./* > checksums.txt
+          echo "Release contents:"
+          cat checksums.txt
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag \
+            dist/*
